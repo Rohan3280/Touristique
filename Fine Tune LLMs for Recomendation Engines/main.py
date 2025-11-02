@@ -1,4 +1,3 @@
-# main.py
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -17,7 +16,6 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_ollama import OllamaLLM
 from langchain.prompts import PromptTemplate
 
-# SQLite database setup
 DB_PATH = "trips.db"
 
 def init_db():
@@ -37,12 +35,10 @@ def init_db():
 
 init_db()
 
-# Config
 OLLAMA_URL = "http://localhost:11434/api/generate"
 XAI_API_URL = "https://api.x.ai/v1/chat/completions"
 XAI_API_KEY = os.getenv("XAI_API_KEY")
 
-# FastAPI setup
 app = FastAPI(title="Touristique API", version="2.0")
 app.add_middleware(
     CORSMiddleware,
@@ -59,7 +55,6 @@ db = Chroma(persist_directory="chroma_db", embedding_function=embeddings)
 print("Loading Qwen chatbot model...")
 qwen_llm = OllamaLLM(model="qwen2.5:7b-instruct-q4_K_M", temperature=0.3)
 
-# Request models
 class TripRequest(BaseModel):
     preferences: List[str] = []
     duration: int = 2
@@ -80,7 +75,6 @@ class SaveTripRequest(BaseModel):
     user_id: str
     plan_data: Dict[str, Any]
 
-# Helper functions
 def get_field(content: str, key: str, default: str = "?") -> str:
     for line in content.split("\n"):
         if line.startswith(f"{key}:"):

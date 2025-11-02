@@ -3,13 +3,9 @@ import json
 import base64
 
 def test_landmark_identification(image_path):
-    """Test the landmark identification endpoint"""
-    
-    # Read and encode image
     with open(image_path, "rb") as image_file:
         image_data = base64.b64encode(image_file.read()).decode('utf-8')
     
-    # Make request
     response = requests.post(
         "http://localhost:8000/identify-landmark",
         json={

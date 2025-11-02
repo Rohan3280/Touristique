@@ -4,19 +4,16 @@ import mapIcon from '../pics/map.svg'
 async function fetchWeather(city, place) {
   if (!city && !place) return null
   try {
-    // Using weatherapi.com API - you'll need to set VITE_WEATHER_API_KEY in .env
     const apiKey = import.meta.env.VITE_WEATHER_API_KEY
     if (!apiKey) {
       console.warn('Weather API key not configured')
       return null
     }
-    // Try with city name first, then with place name if city lookup fails
     let query = city ? `${city},India` : `${place},India`
     let response = await fetch(
       `https://api.weatherapi.com/v1/current.json?key=${apiKey}&q=${encodeURIComponent(query)}&aqi=no`
     )
     
-    // If city lookup fails and we have a place name, try with place
     if (!response.ok && place && city) {
       const placeOnly = place.split('-')[0]?.trim() || place
       if (placeOnly !== city) {
@@ -81,12 +78,10 @@ function ItineraryCard({ item }) {
   const [weatherLoading, setWeatherLoading] = useState(false)
   const [weatherError, setWeatherError] = useState(false)
   
-  // Extract city from item - prioritize explicit city field, then parse from place
   const city = item.city || item.place?.split('-')?.[0]?.trim() || ''
   const place = item.place || ''
 
   useEffect(() => {
-    // Only fetch weather if we have a city or place name
     if (city || place) {
       setWeatherLoading(true)
       setWeatherError(false)

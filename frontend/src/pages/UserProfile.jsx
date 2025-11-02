@@ -53,7 +53,6 @@ export function UserProfile() {
     fetchTrips()
   }, [userId])
 
-  // Resolve background image with graceful fallback
   useEffect(() => {
     let mounted = true
     ;(async () => {

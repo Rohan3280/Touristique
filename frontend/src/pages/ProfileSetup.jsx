@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState, memo, useCallback } from 'react'
 
-// Memoized interest tile component for better performance
 const InterestTile = memo(({ label, selected, imgUrl, onClick }) => {
   const [imageLoaded, setImageLoaded] = useState(false)
   
@@ -55,23 +54,19 @@ export function ProfileSetup() {
     'Beaches': 'Scenic',
     'Nightlife': 'Cultural'
   }), [])
-  // Lazy load images instead of eager loading
   const interestImages = useMemo(() => {
     const images = {}
     const modules = import.meta.glob('../pics/*.{jpg,jpeg,png,webp}', { eager: false })
     for (const path in modules) {
       const file = path.split('/').pop() || ''
       const base = file.replace(/\.(jpg|jpeg|png|webp)$/i, '').toLowerCase()
-      // Store the import function, not the URL
       images[base] = modules[path]
     }
     return images
   }, [])
   
-  // Track loaded images
   const [loadedImages, setLoadedImages] = useState({})
   
-  // Load image when component mounts or when interest is visible
   const loadImage = async (key, importFn) => {
     if (loadedImages[key]) return loadedImages[key]
     try {
@@ -139,7 +134,6 @@ export function ProfileSetup() {
   const canGenerate = selectedInterests.length >= minSelections && durationDays > 0
   const filtered = allInterests
 
-  // Preload images when component mounts
   useEffect(() => {
     filtered.forEach((i) => {
       const imgKey = i.id || i.label?.toLowerCase()
@@ -148,7 +142,7 @@ export function ProfileSetup() {
         loadImage(imgKey, imgImportFn)
       }
     })
-  }, []) // Only run once on mount
+  }, [])
 
   return (
     <section className="page profile-setup">

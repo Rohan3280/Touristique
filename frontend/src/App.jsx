@@ -49,7 +49,6 @@ function App() {
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
 
-  // Disable scrolling on homepage and profile page
   useEffect(() => {
     if (route === '#/' || route === '#/profile') {
       document.body.style.overflow = 'hidden'
@@ -64,7 +63,6 @@ function App() {
     }
   }, [route])
 
-  // Default page when logged in should always be home
   useEffect(() => {
     if (!authUser) return
     window.location.hash = '#/'
