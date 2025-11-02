@@ -5,13 +5,37 @@ from pydantic import BaseModel
 import re
 import requests
 import os
-from typing import List, Dict, Any, Optional
+import base64
+import sqlite3
+import json
 from datetime import datetime
+from typing import List, Dict, Any, Optional
+from concurrent.futures import ThreadPoolExecutor
 
 from langchain_chroma import Chroma
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_ollama import OllamaLLM
 from langchain.prompts import PromptTemplate
+
+# SQLite database setup
+DB_PATH = "trips.db"
+
+def init_db():
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS trips (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            plan_data TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.commit()
+    conn.close()
+    print("Database initialized")
+
+init_db()
 
 # Config
 OLLAMA_URL = "http://localhost:11434/api/generate"
@@ -35,8 +59,6 @@ db = Chroma(persist_directory="chroma_db", embedding_function=embeddings)
 print("Loading Qwen chatbot model...")
 qwen_llm = OllamaLLM(model="qwen2.5:7b-instruct-q4_K_M", temperature=0.3)
 
-print("Trips storage disabled")
-
 # Request models
 class TripRequest(BaseModel):
     preferences: List[str] = []
@@ -50,6 +72,14 @@ class AskRequest(BaseModel):
     chosen_options: Optional[List[dict]] = None
     selected_option: Optional[dict] = None
 
+class ImageRecognitionRequest(BaseModel):
+    image_base64: str
+    preferences: List[str] = []
+
+class SaveTripRequest(BaseModel):
+    user_id: str
+    plan_data: Dict[str, Any]
+
 # Helper functions
 def get_field(content: str, key: str, default: str = "?") -> str:
     for line in content.split("\n"):
@@ -62,10 +92,14 @@ def query_ollama(prompt: str, model: str = "phi3:mini", temperature: float = 0.2
         "model": model,
         "prompt": prompt,
         "stream": False,
-        "options": {"temperature": temperature, "top_p": 0.9}
+        "options": {
+            "temperature": temperature,
+            "top_p": 0.9,
+            "num_predict": 250
+        }
     }
     try:
-        r = requests.post(OLLAMA_URL, json=payload, timeout=120)
+        r = requests.post(OLLAMA_URL, json=payload, timeout=45)
         r.raise_for_status()
         return r.json()["response"]
     except Exception as e:
@@ -85,11 +119,27 @@ def query_grok(prompt: str, temperature: float = 0.2) -> str:
         "temperature": temperature
     }
     try:
-        r = requests.post(XAI_API_URL, json=payload, headers=headers, timeout=60)
+        r = requests.post(XAI_API_URL, json=payload, headers=headers, timeout=45)
         r.raise_for_status()
         return r.json()["choices"][0]["message"]["content"]
     except Exception as e:
         print(f"Grok API error: {e}")
+        return ""
+
+def query_llava(image_base64: str, prompt: str) -> str:
+    payload = {
+        "model": "llava:latest",
+        "prompt": prompt,
+        "images": [image_base64],
+        "stream": False,
+        "options": {"temperature": 0.2}
+    }
+    try:
+        r = requests.post(OLLAMA_URL, json=payload, timeout=60)
+        r.raise_for_status()
+        return r.json()["response"]
+    except Exception as e:
+        print(f"LLaVA error: {e}")
         return ""
 
 def robust_parse_itinerary(text: str):
@@ -163,12 +213,37 @@ Generate the {req.duration}-day itinerary now:
     
     return answer
 
+def search_landmark_in_db(landmark_name: str, city: str = None):
+    query = f"{landmark_name}"
+    if city:
+        query += f" {city}"
+    
+    docs = db.similarity_search(query, k=5)
+    
+    results = []
+    for d in docs:
+        place = get_field(d.page_content, "Place")
+        city_name = get_field(d.page_content, "City")
+        category = get_field(d.page_content, "Category")
+        fee = get_field(d.page_content, "Entry Fee", "Free")
+        desc = get_field(d.page_content, "Description", "No description available")
+        
+        results.append({
+            "place": place,
+            "city": city_name,
+            "category": category,
+            "entry_fee": fee,
+            "description": desc
+        })
+    
+    return results
+
 @app.post("/plan")
 def plan_trip(req: TripRequest):
     print(f"Planning trip: {req.preferences} | {req.duration} days | Rs.{req.budget:,}")
     
     query = f"{', '.join(req.preferences)} near {req.start_city}"
-    docs = db.similarity_search(query, k=20)
+    docs = db.similarity_search(query, k=12)
 
     context_lines = []
     for d in docs:
@@ -182,25 +257,31 @@ def plan_trip(req: TripRequest):
 
     context = "\n".join(context_lines) if context_lines else "No places found."
 
-    all_options = []
     temperatures = [0.3, 0.5, 0.7, 0.6, 0.4]
     
-    print(f"Generating 5 itinerary options...")
+    print(f"Generating 5 itinerary options in parallel...")
     
-    for i in range(5):
-        print(f"  Option {i+1}/5 (temp={temperatures[i]})...")
-        
-        answer = generate_single_itinerary(context, req, i, temperatures[i])
-        itinerary, total = robust_parse_itinerary(answer)
-        
-        if itinerary and total > 0:
-            all_options.append({
-                "option_number": i + 1,
-                "itinerary": itinerary,
-                "total_cost": total,
-                "summary": f"{req.duration}-day trip for ₹{total:,}",
-                "raw_output": answer
-            })
+    def generate_option(i):
+        try:
+            answer = generate_single_itinerary(context, req, i, temperatures[i])
+            itinerary, total = robust_parse_itinerary(answer)
+            
+            if itinerary and total > 0:
+                return {
+                    "option_number": i + 1,
+                    "itinerary": itinerary,
+                    "total_cost": total,
+                    "summary": f"{req.duration}-day trip for ₹{total:,}",
+                    "raw_output": answer
+                }
+        except Exception as e:
+            print(f"Error generating option {i+1}: {e}")
+        return None
+    
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        results = list(executor.map(generate_option, range(5)))
+    
+    all_options = [r for r in results if r is not None]
     
     if not all_options:
         return {
@@ -230,7 +311,7 @@ def chat(req: AskRequest):
         if cats:
             filt = {"category": {"$in": cats}}
     
-    retriever = db.as_retriever(search_kwargs={"k": 5, "filter": filt or None})
+    retriever = db.as_retriever(search_kwargs={"k": 3, "filter": filt or None})
     docs = retriever.invoke(req.question)
     context = "\n---\n".join([d.page_content for d in docs])
     
@@ -312,8 +393,102 @@ Answer:
             "error": str(e)
         }
 
-# Trips endpoints removed (MongoDB disabled)
-# trips endpoints removed
+@app.post("/identify-landmark")
+def identify_landmark(req: ImageRecognitionRequest):
+    print("Processing image for landmark identification...")
+    
+    identification_prompt = """
+You are an expert Indian landmark identifier. Analyze this image carefully.
+
+TASK:
+1. Identify the landmark, monument, or tourist place in the image
+2. Provide the exact name of the place
+3. Mention the city/location
+4. Give a brief 2-3 sentence description
+5. Mention the historical period or architectural style if relevant
+
+FORMAT YOUR RESPONSE EXACTLY LIKE THIS:
+Landmark: [Exact Name]
+City: [City Name]
+Description: [2-3 sentences about the place]
+Category: [heritage/nature/spiritual/adventure/food]
+
+If you cannot identify the landmark, say "Unknown Landmark" and describe what you see.
+Be accurate. Only identify if you're confident.
+""".strip()
+
+    llava_response = query_llava(req.image_base64, identification_prompt)
+    
+    if not llava_response or "unknown" in llava_response.lower():
+        return {
+            "success": False,
+            "error": "Could not identify the landmark. Please try with a clearer image.",
+            "raw_response": llava_response
+        }
+    
+    print(f"LLaVA Response:\n{llava_response}\n")
+    
+    landmark_name = None
+    city = None
+    description = None
+    category = None
+    
+    lines = llava_response.split("\n")
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        if line.startswith("Landmark:"):
+            landmark_name = line.split(":", 1)[1].strip()
+        elif line.startswith("City:"):
+            city = line.split(":", 1)[1].strip()
+        elif line.startswith("Description:"):
+            desc_parts = [line.split(":", 1)[1].strip()]
+            i += 1
+            while i < len(lines) and not lines[i].strip().startswith("Category:") and lines[i].strip():
+                desc_parts.append(lines[i].strip())
+                i += 1
+            description = " ".join(desc_parts).strip()
+            continue
+        elif line.startswith("Category:"):
+            category = line.split(":", 1)[1].strip()
+        i += 1
+    
+    if not landmark_name or not city:
+        return {
+            "success": False,
+            "error": "Could not parse landmark information.",
+            "raw_response": llava_response
+        }
+    
+    print(f"Identified: {landmark_name} in {city}")
+    print(f"Parsed description: {repr(description)}")
+    print(f"Description length: {len(description) if description else 0}")
+    
+    db_results = search_landmark_in_db(landmark_name, city)
+    
+    final_description = description if description and description.strip() else "Historic landmark"
+    
+    landmark_info = {
+        "name": landmark_name,
+        "city": city,
+        "description": final_description,
+        "category": category or "heritage"
+    }
+    
+    if db_results:
+        landmark_info["database_match"] = db_results[0]
+        db_desc = db_results[0].get("description", "")
+        if db_desc and db_desc.strip() and db_desc.strip() != "No description available":
+            landmark_info["description"] = db_desc
+        landmark_info["entry_fee"] = db_results[0].get("entry_fee", "Check locally")
+    
+    print(f"Final description being sent: {repr(landmark_info.get('description'))}")
+    
+    return {
+        "success": True,
+        "landmark": landmark_info,
+        "raw_identification": llava_response
+    }
 
 @app.get("/")
 def home():
@@ -322,9 +497,73 @@ def home():
         "endpoints": {
             "/plan": "POST - Generate 5 itinerary options",
             "/ask": "POST - Context-aware chatbot",
+            "/identify-landmark": "POST - AI Image Recognition for landmarks",
+            "/save-trip": "POST - Save favorite trip to database",
+            "/trips/{user_id}": "GET - Get saved trips for user"
         },
         "status": "running"
     }
+
+@app.post("/save-trip")
+def save_trip(req: SaveTripRequest):
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            "INSERT INTO trips (user_id, plan_data) VALUES (?, ?)",
+            (req.user_id, json.dumps(req.plan_data))
+        )
+        conn.commit()
+        trip_id = cursor.lastrowid
+        conn.close()
+        return {"success": True, "trip_id": trip_id}
+    except Exception as e:
+        print(f"Error saving trip: {e}")
+        return {"success": False, "error": str(e)}
+
+@app.get("/trips/{user_id}")
+def get_trips(user_id: str):
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, plan_data, created_at FROM trips WHERE user_id = ? ORDER BY created_at DESC",
+            (user_id,)
+        )
+        rows = cursor.fetchall()
+        conn.close()
+        
+        trips = []
+        for row in rows:
+            trip_id, plan_data_json, created_at = row
+            plan_data = json.loads(plan_data_json)
+            trips.append({
+                "id": trip_id,
+                "plan_data": plan_data,
+                "created_at": created_at
+            })
+        
+        return {"success": True, "trips": trips}
+    except Exception as e:
+        print(f"Error fetching trips: {e}")
+        return {"success": False, "error": str(e), "trips": []}
+
+@app.delete("/trips/{trip_id}")
+def delete_trip(trip_id: int):
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM trips WHERE id = ?", (trip_id,))
+        conn.commit()
+        deleted = cursor.rowcount > 0
+        conn.close()
+        if deleted:
+            return {"success": True, "message": "Trip deleted successfully"}
+        else:
+            return {"success": False, "error": "Trip not found"}
+    except Exception as e:
+        print(f"Error deleting trip: {e}")
+        return {"success": False, "error": str(e)}
 
 @app.get("/health")
 def health():
@@ -332,7 +571,8 @@ def health():
         "status": "healthy",
         "models": {
             "planner": "phi3:mini",
-            "chatbot": "qwen2.5:7b-instruct-q4_K_M"
+            "chatbot": "qwen2.5:7b-instruct-q4_K_M",
+            "vision": "llava:latest"
         },
         "rag_index": "loaded"
     }

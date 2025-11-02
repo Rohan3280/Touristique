@@ -1,4 +1,40 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, memo, useCallback } from 'react'
+
+// Memoized interest tile component for better performance
+const InterestTile = memo(({ label, selected, imgUrl, onClick }) => {
+  const [imageLoaded, setImageLoaded] = useState(false)
+  
+  return (
+    <button 
+      type="button" 
+      className={`interest-tile${selected ? ' selected' : ''}${imageLoaded ? ' loaded' : ''}`}
+      onClick={onClick} 
+      aria-pressed={selected}
+    >
+      {imgUrl && (
+        <>
+          <span 
+            className={`bg ${imageLoaded ? 'loaded' : ''}`}
+            style={{ 
+              backgroundImage: `url(${imgUrl})`
+            }} 
+            aria-hidden
+          />
+          <img 
+            src={imgUrl} 
+            alt="" 
+            style={{ display: 'none' }}
+            loading="lazy"
+            decoding="async"
+            onLoad={() => setImageLoaded(true)}
+            onError={() => setImageLoaded(false)}
+          />
+        </>
+      )}
+      <span className="label">{label}</span>
+    </button>
+  )
+})
 
 export function ProfileSetup() {
   const allInterests = useMemo(() => ([
@@ -19,17 +55,35 @@ export function ProfileSetup() {
     'Beaches': 'Scenic',
     'Nightlife': 'Cultural'
   }), [])
+  // Lazy load images instead of eager loading
   const interestImages = useMemo(() => {
     const images = {}
-    const modules = import.meta.glob('../pics/*.{jpg,jpeg,png,webp}', { eager: true })
+    const modules = import.meta.glob('../pics/*.{jpg,jpeg,png,webp}', { eager: false })
     for (const path in modules) {
-      const url = modules[path]?.default || ''
       const file = path.split('/').pop() || ''
       const base = file.replace(/\.(jpg|jpeg|png|webp)$/i, '').toLowerCase()
-      images[base] = url
+      // Store the import function, not the URL
+      images[base] = modules[path]
     }
     return images
   }, [])
+  
+  // Track loaded images
+  const [loadedImages, setLoadedImages] = useState({})
+  
+  // Load image when component mounts or when interest is visible
+  const loadImage = async (key, importFn) => {
+    if (loadedImages[key]) return loadedImages[key]
+    try {
+      const module = await importFn()
+      const url = module.default || ''
+      setLoadedImages(prev => ({ ...prev, [key]: url }))
+      return url
+    } catch (error) {
+      console.error('Failed to load image:', key, error)
+      return ''
+    }
+  }
   const currentUserId = (() => {
     try { return JSON.parse(localStorage.getItem('authUser') || 'null')?.id || null } catch { return null }
   })()
@@ -77,13 +131,24 @@ export function ProfileSetup() {
     localStorage.setItem(key('start_city'), startCity || 'Delhi')
   }, [startCity])
 
-  const toggleInterest = (label) => {
+  const toggleInterest = useCallback((label) => {
     setSelectedInterests((prev) => prev.includes(label) ? prev.filter(i => i !== label) : [...prev, label])
-  }
+  }, [])
 
   const minSelections = 3
   const canGenerate = selectedInterests.length >= minSelections && durationDays > 0
   const filtered = allInterests
+
+  // Preload images when component mounts
+  useEffect(() => {
+    filtered.forEach((i) => {
+      const imgKey = i.id || i.label?.toLowerCase()
+      const imgImportFn = interestImages[imgKey]
+      if (imgImportFn && !loadedImages[imgKey]) {
+        loadImage(imgKey, imgImportFn)
+      }
+    })
+  }, []) // Only run once on mount
 
   return (
     <section className="page profile-setup">
@@ -99,12 +164,17 @@ export function ProfileSetup() {
       <div className="interest-grid" aria-label="Interest options">
         {filtered.map((i) => {
           const selected = selectedInterests.includes(i.label)
-          const imgUrl = (interestImages[i.id] || interestImages[i.label?.toLowerCase()]) || i.image || ''
+          const imgKey = i.id || i.label?.toLowerCase()
+          const imgUrl = loadedImages[imgKey] || i.image || ''
+          
           return (
-            <button key={i.id} type="button" className={`interest-tile${selected ? ' selected' : ''}`} onClick={() => toggleInterest(i.label)} aria-pressed={selected}>
-              {imgUrl && <span className="bg" style={{ backgroundImage: `url(${imgUrl})` }} aria-hidden />}
-              <span className="label">{i.label}</span>
-            </button>
+            <InterestTile
+              key={i.id}
+              label={i.label}
+              selected={selected}
+              imgUrl={imgUrl}
+              onClick={() => toggleInterest(i.label)}
+            />
           )
         })}
       </div>
