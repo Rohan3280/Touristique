@@ -73,11 +73,11 @@ export function UserProfile() {
     <section className="page profile-view" style={bgUrl ? { backgroundImage: `url(${bgUrl})` } : undefined}>
       <div className="profile-slab">
         <h2>Your profile</h2>
-        <div className="row" style={{ alignItems: 'center', gap: '1rem' }}>
+        <div className="row" style={{ alignItems: 'center', gap: '1rem', marginTop: '4rem' }}>
           {authUser?.picture && <img src={authUser.picture} alt="" style={{ width: 72, height: 72, borderRadius: '50%' }} />}
           <div style={{ textAlign: 'left' }}>
-            <div style={{ fontWeight: 700, fontSize: '1.1rem' }}>{authUser?.name || 'Guest'}</div>
-            <div style={{ color: '#555' }}>{authUser?.email || ''}</div>
+            <div style={{ fontWeight: 700, fontSize: '1.1rem', color: '#ffffff' }}>{authUser?.name || 'Guest'}</div>
+            <div style={{ color: '#ffffff' }}>{authUser?.email || ''}</div>
           </div>
         </div>
 

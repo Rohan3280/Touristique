@@ -412,8 +412,8 @@ function App() {
                           title={savedPlans.has(i) ? 'Saved to past trips' : 'Save to past trips'}
                           aria-label="Save plan"
                         >
-                          <svg width="20" height="20" viewBox="0 0 24 24" fill={savedPlans.has(i) ? "currentColor" : "none"} xmlns="http://www.w3.org/2000/svg">
-                            <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill={savedPlans.has(i) ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'block' }} xmlns="http://www.w3.org/2000/svg">
+                            <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z" fill={savedPlans.has(i) ? "currentColor" : "none"} stroke="currentColor"/>
                           </svg>
                         </button>
                       </div>
@@ -435,7 +435,9 @@ function App() {
         )}
       </main>
       <button className="chat-bubble" aria-label="Open chat" onClick={() => setIsChatOpen(true)}>
-        <span className="chat-glyph">{chatLetters[chatIndex]}</span>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" xmlns="http://www.w3.org/2000/svg" style={{ width: '24px', height: '24px' }}>
+          <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z"/>
+        </svg>
       </button>
 
       {isChatOpen && (
